@@ -31,19 +31,19 @@
 //      - label cleared -> agent name is cleared
 //
 // 4. Session identity + lifecycle for pi-bolt panes: herdr stores pane.agent_session
-//    only from its official (herdr:pi, pi) source/agent pair, and pane state follows
-//    whichever reporter last held pane authority. pi-bolt ships its own reporter
-//    (source/agent "pi-bolt") that only sends lifecycle, never a session report, and
-//    herdr's managed pi integration is not loaded by pi-bolt, so nothing ever claims
-//    (herdr:pi, pi) and session viewers find no session. The bridge therefore speaks
-//    for that official pair itself: session on session_start/agent_start, working/
-//    idle/blocked from pi's own events, all on one seq counter of its own. herdr keeps
-//    a single seq per report source and drops anything not strictly newer (accept_hook_
-//    report in src/terminal/state.rs), which is why both travel together: a lone
-//    session report used to take pi authority and then pi-bolt's own lifecycle reports
-//    were foreign, freezing the pane at idle. The bridge goes quiet as soon as a
-//    request under "herdr:pi" is seen in-process (stock pi: herdr's managed integration
-//    owns that stream and a second one would jump its counter).
+//    only from its official (herdr:pi, pi) source/agent pair. pi-bolt ships its own
+//    reporter (source/agent "pi-bolt") that sends lifecycle AND a session path, and
+//    herdr honours it over any report naming a different agent — measured: our anchored
+//    reports with strictly newer seq were refused — so the pane shows pi-bolt and session
+//    viewers find no pi session. The bridge therefore speaks for the official pair
+//    itself: session on session_start/agent_start, working/idle/blocked from pi's own
+//    events, one seq counter of its own. That only takes effect with pi-bolt's built-in
+//    reporter switched off in settings ("extensions": ["-builtin:herdr"] in
+//    ~/.pi/agent/settings.json; a project .pi/settings.json also needs --approve).
+//    herdr keeps a single seq per report source and drops anything not strictly newer
+//    (accept_hook_report in src/terminal/state.rs), so when herdr's managed pi integration
+//    is loaded (stock pi) the bridge goes quiet on seeing a request under "herdr:pi":
+//    a second stream would jump that counter and freeze the pane at idle.
 // @ts-nocheck
 
 import { spawn } from "node:child_process";
@@ -200,9 +200,13 @@ function assertNamedTitle(ctx: any) {
 }
 
 // 4. Session identity + lifecycle (official herdr:pi pair)
-// pi-bolt's built-in reporter (source/agent pi-bolt) sends lifecycle only, never a
-// session report, and herdr's managed pi integration is not loaded by pi-bolt, so
-// nothing claims (herdr:pi, pi) and herdr has no pane.agent_session.
+// pi-bolt ships its own herdr reporter (source/agent "pi-bolt") which reports both
+// lifecycle and session. Whenever it writes, herdr honours it: the pane shows pi-bolt
+// and loses the pi session handle, and no report from us can talk over it (measured:
+// five anchored reports of ours, higher seq, refused). So the bridge only speaks
+// when that reporter is switched off in settings ("extensions": ["-builtin:herdr"]).
+// With herdr's managed pi integration instead (stock pi), stay silent and let it own
+// the stream: reporting from here would jump its per-source seq counter.
 let officialSourceSeen = false;
 let lifecycleSeq = Math.floor(Date.now() * 1000);
 
@@ -308,9 +312,6 @@ export default function (pi) {
       typeof event?.title === "string" && event.title.length > 0
         ? event.title.split("\n")[0].trim()
         : undefined;
-    // Session-anchored like every other report: an unanchored full-lifecycle report
-    // lets herdr drop our (herdr:pi, pi) authority, and pi-bolt's own reporter then
-    // reclaims the pane label as pi-bolt.
     reportState("blocked", ctx);
     try {
       pi.events.emit("herdr:blocked", {
